@@ -1,0 +1,2 @@
+-IC:/MinGW/include
+-IC:/MinGW/include/ncurses
