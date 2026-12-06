@@ -1,62 +1,204 @@
 #include "viewHandling.h"
+#include "Format.h"
 #include "Room.h"
 #include "Terminal.h"
+#include <ctype.h>
+#include <string.h>
+
+static void resetForm(ViewState *state) {
+  state->action = DEFAULT;
+  state->formStep = 0;
+  state->inputRate = 0;
+  state->inputGuest[0] = '\0';
+  state->inputContact[0] = '\0';
+  state->inputStay[0] = '\0';
+  state->statusMsg[0] = '\0';
+  HIDE_CURSOR();
+}
 
 void handleView(int ch, ViewState *state) {
-  if (!state)
+  if (!state || ch == 0)
     return;
+
+  int order[20];
+  sortFloorIndices(state->rooms[state->currentFloor], state->slots[state->currentFloor], state->sortMode, time(NULL), order);
+  int actIdx = order[state->currentSlot];
+  Room *act = &state->rooms[state->currentFloor][actIdx];
+
+  if (ch == KEY_ESC && state->action != DEFAULT) {
+    resetForm(state);
+    return;
+  }
+
+  // CREATE_ROOM steps: 0 = Guest, 1 = Contact, 2 = Rate, 3 = Stay Time
+  if (state->action == CREATE_ROOM) {
+    if (state->formStep == 0) {
+      if (ch == 8 || ch == 127)
+        popChar(state->inputGuest);
+      else if (ch == KEY_ENTER || ch == '\n') {
+        if (state->inputGuest[0] == '\0')
+          strcpy(state->statusMsg, "Guest name cannot be empty.");
+        else {
+          state->statusMsg[0] = '\0';
+          state->formStep = 1;
+        }
+      } else
+        appendChar(state->inputGuest, sizeof(state->inputGuest), ch);
+    } else if (state->formStep == 1) {
+      if (ch == 8 || ch == 127)
+        popChar(state->inputContact);
+      else if (ch == KEY_ENTER || ch == '\n') {
+        if (!isValidContact(state->inputContact))
+          strcpy(state->statusMsg, "Invalid contact! Use 09XXXXXXXXX or +639XXXXXXXXX.");
+        else {
+          state->statusMsg[0] = '\0';
+          state->formStep = 2;
+        }
+      } else if (isdigit((unsigned char)ch) || ch == '+')
+        appendChar(state->inputContact, sizeof(state->inputContact), ch);
+    } else if (state->formStep == 2) {
+      if (ch >= '0' && ch <= '9') {
+        int next = state->inputRate * 10 + (ch - '0');
+        if (next <= 10000)
+          state->inputRate = next;
+      } else if (ch == 8 || ch == 127)
+        state->inputRate /= 10;
+      else if (ch == KEY_ENTER || ch == '\n')
+        state->formStep = 3;
+    } else if (state->formStep == 3) { // (or 2 in UPDATE_ROOM)
+      if (ch == 8 || ch == 127)
+        popChar(state->inputStay);
+      else if (ch == KEY_ENTER || ch == '\n') {
+        long sec = parseStayDuration(state->inputStay);
+        if (sec < 0)
+          strcpy(state->statusMsg, "Invalid duration! Use e.g. 3h 55m, 1d 2h, or 45m.");
+        else {
+          time_t now = time(NULL);
+          *act = createSessionRoom(1, actIdx + 1, state->currentFloor + 1, state->inputRate, sec, now, now + sec, state->inputGuest, state->inputContact);
+          resetForm(state);
+        }
+      } else
+        appendStayChar(state->inputStay, sizeof(state->inputStay), ch);
+    }
+    return;
+  }
+
+  // UPDATE_ROOM steps: 0 = Contact, 1 = Rate, 2 = Stay Time
+  if (state->action == UPDATE_ROOM) {
+    if (state->formStep == 0) {
+      if (ch == 8 || ch == 127)
+        popChar(state->inputContact);
+      else if (ch == KEY_ENTER || ch == '\n') {
+        if (!isValidContact(state->inputContact))
+          strcpy(state->statusMsg, "Invalid contact! Use 09XXXXXXXXX or +639XXXXXXXXX.");
+        else {
+          state->statusMsg[0] = '\0';
+          state->formStep = 1;
+        }
+      } else if (isdigit((unsigned char)ch) || ch == '+')
+        appendChar(state->inputContact, sizeof(state->inputContact), ch);
+    } else if (state->formStep == 1) {
+      if (ch >= '0' && ch <= '9') {
+        int next = state->inputRate * 10 + (ch - '0');
+        if (next <= 10000)
+          state->inputRate = next;
+      } else if (ch == 8 || ch == 127)
+        state->inputRate /= 10;
+      else if (ch == KEY_ENTER || ch == '\n')
+        state->formStep = 2;
+    } else if (state->formStep == 2) {
+      if (ch == 8 || ch == 127)
+        popChar(state->inputStay);
+      else if (ch == KEY_ENTER || ch == '\n') {
+        long sec = parseStayDuration(state->inputStay);
+        if (sec < 0)
+          strcpy(state->statusMsg, "Invalid duration! Use e.g. 3h 55m, 1d 2h, or 45m.");
+        else {
+          updateRoom(act, state->inputContact, state->inputRate, sec);
+          resetForm(state);
+        }
+      } else
+        appendChar(state->inputStay, sizeof(state->inputStay), ch);
+    }
+    return;
+  }
+
+  // DELETE_ROOM confirmation
+  if (state->action == DELETE_ROOM) {
+    if (ch == KEY_ENTER || ch == '\n' || ch == 'y' || ch == 'Y') {
+      checkOutRoom(act);
+      resetForm(state);
+    } else if (ch == 'n' || ch == 'N')
+      resetForm(state);
+    return;
+  }
 
   if (ch >= '1' && ch <= '9') {
     int t = ch - '1';
-    if (t >= state->floors)
-      return;
-    state->currentFloor = t;
-    state->currentSlot = 0;
+    if (t < state->floors && t != state->currentFloor) {
+      state->currentFloor = t;
+      state->currentSlot = 0;
+    }
+    return;
   }
 
   switch (ch) {
+  case 'c':
+  case 'C':
+    if (!act->occupied) {
+      resetForm(state);
+      state->action = CREATE_ROOM;
+      SHOW_CURSOR();
+    }
+    break;
+  case 'u':
+  case 'U':
+    if (act->occupied) {
+      resetForm(state);
+      state->action = UPDATE_ROOM;
+      strncpy(state->inputContact, act->contactNumber, sizeof(state->inputContact) - 1);
+      state->inputRate = act->rate;
+      long rem = (long)difftime(act->checkOutTime, time(NULL));
+      formatStayDuration(rem > 0 ? rem : 3600, state->inputStay, sizeof(state->inputStay));
+      SHOW_CURSOR();
+    }
+    break;
+  case 'd':
+  case 'D':
+    if (act->occupied) {
+      resetForm(state);
+      state->action = DELETE_ROOM;
+    }
+    break;
   case 's':
   case 'S':
     state->sortMode = (state->sortMode + 1) % 3;
     break;
-
-  case 'a':
-  case 'A':
-    if (state->rooms[state->currentFloor][state->currentSlot].guestName[0] != '\0')
-      break;
-    break;
-
   case 'q':
   case 'Q':
     state->_running = 0;
     break;
-
   case KEY_ARROW_RIGHT:
-    if (state->currentFloor >= state->floors - 1)
-      break;
-    state->currentFloor++;
-    if (state->currentSlot >= state->slots[state->currentFloor])
-      state->currentSlot = state->slots[state->currentFloor] - 1;
+    if (state->currentFloor < state->floors - 1) {
+      state->currentFloor++;
+      if (state->currentSlot >= state->slots[state->currentFloor])
+        state->currentSlot = state->slots[state->currentFloor] - 1;
+    }
     break;
-
   case KEY_ARROW_LEFT:
-    if (state->currentFloor <= 0)
-      break;
-    state->currentFloor--;
-    if (state->currentSlot >= state->slots[state->currentFloor])
-      state->currentSlot = state->slots[state->currentFloor] - 1;
+    if (state->currentFloor > 0) {
+      state->currentFloor--;
+      if (state->currentSlot >= state->slots[state->currentFloor])
+        state->currentSlot = state->slots[state->currentFloor] - 1;
+    }
     break;
-
   case KEY_ARROW_UP:
-    if (state->currentSlot <= 0)
-      break;
-    state->currentSlot--;
+    if (state->currentSlot > 0)
+      state->currentSlot--;
     break;
-
   case KEY_ARROW_DOWN:
-    if (state->currentSlot >= state->slots[state->currentFloor] - 1)
-      break;
-    state->currentSlot++;
+    if (state->currentSlot < state->slots[state->currentFloor] - 1)
+      state->currentSlot++;
     break;
   }
 }

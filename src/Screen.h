@@ -4,6 +4,6 @@
 #include "viewHandling.h"
 
 void setup(int *floors, int **floorSlots, Room ***rooms);
-void display(const ViewState *state);
+void display(ViewState *state);
 
 #endif

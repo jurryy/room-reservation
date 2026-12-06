@@ -6,13 +6,16 @@
 #include <time.h>
 
 int main() {
+  int prevTermSize[2] = {0};
+  getTerminalSize(&prevTermSize[0], &prevTermSize[1]);
+
   int floors = 0;
   int *floorSlots = NULL;
   Room **rooms = NULL;
 
   setup(&floors, &floorSlots, &rooms);
 
-  ViewState state = {rooms, 1, floors, floorSlots, 0, 0, 0};
+  ViewState state = {rooms, 1, floors, floorSlots, 0, 0, 0, DEFAULT};
   time_t lastTick = time(NULL);
   int render = 1;
 
@@ -51,5 +54,10 @@ int main() {
     free(rooms[i]);
   free(rooms);
   free(floorSlots);
+
+  // Ibalik ang terminal size kay masuko si batman :(
+  printf("\033[8;%d;%dt", prevTermSize[0], prevTermSize[1]);
+  fflush(stdout);
+  CLEAR_SCREEN();
   return 0;
 }
