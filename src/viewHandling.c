@@ -1,9 +1,14 @@
 #include "viewHandling.h"
+#include "Database.h"
 #include "Format.h"
 #include "Room.h"
+#include "Sales.h"
+#include "Screen.h"
+#include "Sort.h"
 #include "Terminal.h"
 #include <ctype.h>
 #include <string.h>
+
 
 static void resetForm(ViewState *state) {
   state->action = DEFAULT;
@@ -19,12 +24,10 @@ static void resetForm(ViewState *state) {
 void handleView(int ch, ViewState *state) {
   if (!state || ch == 0)
     return;
-
   int order[20];
-  sortFloorIndices(state->rooms[state->currentFloor], state->slots[state->currentFloor], state->sortMode, time(NULL), order);
+  sortFloor(state->rooms[state->currentFloor], state->slots[state->currentFloor], state->sortMode, time(NULL), order);
   int actIdx = order[state->currentSlot];
   Room *act = &state->rooms[state->currentFloor][actIdx];
-
   if (ch == KEY_ESC && state->action != DEFAULT) {
     resetForm(state);
     return;
@@ -125,11 +128,55 @@ void handleView(int ch, ViewState *state) {
 
   // DELETE_ROOM confirmation
   if (state->action == DELETE_ROOM) {
-    if (ch == KEY_ENTER || ch == '\n' || ch == 'y' || ch == 'Y') {
+    if (ch == 'y' || ch == 'Y') {
+      double total = (double)getBilledTotal(act, time(NULL));
+      addSale(&state->sales, &state->saleCount, total);
       checkOutRoom(act);
+      updateDb(state->rooms, state->slots, state->floors, state->sales, state->saleCount);
       resetForm(state);
-    } else if (ch == 'n' || ch == 'N')
+    } else if (ch == 'n' || ch == 'N' || ch == KEY_ESC)
       resetForm(state);
+    return;
+  }
+
+  // Close confirm
+  if (state->action == EXIT) {
+    if (ch == 'y' || ch == 'Y' || ch == KEY_ENTER)
+      state->_running = 0;
+    return;
+  }
+
+  // Reset Program
+  if (state->action == RESET_SYSTEM) {
+    if (ch == 'Y' || ch == 'y') {
+      if (deleteDb()) {
+        for (int i = 0; i < state->floors; i++)
+          free(state->rooms[i]);
+        free(state->rooms);
+        free(state->slots);
+        free(state->sales);
+
+        state->rooms = NULL;
+        state->slots = NULL;
+        state->floors = 0;
+        state->sales = NULL;
+        state->saleCount = 0;
+
+        SHOW_CURSOR();
+        setup(&state->floors, &state->slots, &state->rooms);
+        updateDb(state->rooms, state->slots, state->floors, state->sales, state->saleCount);
+        maximizeTerm(state->slots, state->floors);
+        HIDE_CURSOR();
+
+        state->currentFloor = 0; // Note: 0-indexed (line 68 uses order[state->currentFloor])
+        state->currentSlot = 0;
+        state->action = DEFAULT;
+        CLEAR_SCREEN();
+      }
+    } else if (ch == 'n' || ch == 'N' || ch == KEY_ESC) {
+      state->action = DEFAULT;
+      CLEAR_SCREEN();
+    }
     return;
   }
 
@@ -143,6 +190,13 @@ void handleView(int ch, ViewState *state) {
   }
 
   switch (ch) {
+    // Reset System Key sshhhhh
+  case 'p':
+  case 'P':
+    if (state->action != DEFAULT)
+      break;
+    state->action = RESET_SYSTEM;
+    break;
   case 'c':
   case 'C':
     if (!act->occupied) {
@@ -176,7 +230,7 @@ void handleView(int ch, ViewState *state) {
     break;
   case 'q':
   case 'Q':
-    state->_running = 0;
+    state->action = EXIT;
     break;
   case KEY_ARROW_RIGHT:
     if (state->currentFloor < state->floors - 1) {

@@ -8,17 +8,18 @@ typedef struct {
   int roomNumber;
   int floorNumber;
   int rate;
-  long staySeconds;
+  long stayTime;
   time_t checkInTime;
   time_t checkOutTime;
   char guestName[50];
   char contactNumber[20];
 } Room;
 
-Room createSessionRoom(int occupied, int roomNumber, int floorNumber, int rate, long staySeconds, time_t checkInTime, time_t checkOutTime, const char *guestName, const char *contactNumber);
-void updateRoom(Room *rm, const char *contactNumber, int rate, long staySeconds);
+Room createSessionRoom(int occupied, int roomNumber, int floorNumber, int rate, long stayTime, time_t checkInTime, time_t checkOutTime, const char *guestName, const char *contactNumber);
+void updateRoom(Room *rm, const char *contactNumber, int rate, long stayTime);
 void checkOutRoom(Room *rm);
 
-void sortFloorIndices(const Room *floorRooms, int count, int sortMode, time_t now, int *order);
-void seedSampleRooms(int floors, const int *floorSlots, Room **rooms);
+long getBilledStaySeconds(const Room *rm, time_t now, int *overdueHours);
+int getBilledTotal(const Room *rm, time_t now);
+
 #endif

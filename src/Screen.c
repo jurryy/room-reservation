@@ -1,15 +1,14 @@
 #include "Screen.h"
 #include "Format.h"
 #include "Room.h"
+#include "Sales.h"
+#include "Sort.h"
 #include "Terminal.h"
 #include "viewHandling.h"
 #include <stdio.h>
 #include <stdlib.h>
 
 void setup(int *floors, int **floorSlots, Room ***rooms) {
-  // Resize the terminal sa multicab
-  PREFSIZE();
-
   *floors = 1;
   CLEAR_SCREEN();
   printf("\n\n=============== SETUP ===============\n\t(Press Ctrl+C to close)\n\n");
@@ -41,7 +40,6 @@ void setup(int *floors, int **floorSlots, Room ***rooms) {
     (*floorSlots)[i] = tmp;
     (*rooms)[i] = (Room *)calloc(tmp, sizeof(Room));
   }
-  seedSampleRooms(*floors, *floorSlots, *rooms);
 }
 
 void display(ViewState *state) {
@@ -49,7 +47,6 @@ void display(ViewState *state) {
   int rows, cols, maxSlots = 0, order[10][20];
   getTerminalSize(&rows, &cols);
   if (rows != lastRows || cols != lastCols) {
-    PREFSIZE();
     lastRows = rows;
     lastCols = cols;
     CLEAR_SCREEN();
@@ -65,15 +62,26 @@ void display(ViewState *state) {
   for (int f = startF; f < endF; f++) {
     if (state->slots[f] > maxSlots)
       maxSlots = state->slots[f];
-    sortFloorIndices(state->rooms[f], state->slots[f], state->sortMode, now, order[f]);
+    sortFloor(state->rooms[f], state->slots[f], state->sortMode, now, order[f]);
   }
 
   const char *sortLabels[] = {"Room", "Time Left (ASC)", "Time Left (DESC)"};
   int actIdx = order[state->currentFloor][state->currentSlot];
   Room act = state->rooms[state->currentFloor][actIdx];
 
+  char topLine[128], botLine[128], nowStr[32];
+  int boxWidth = 0;
+  formatSalesBox(state->sales, state->saleCount, topLine, sizeof(topLine), botLine, sizeof(botLine), &boxWidth);
+
+  time_t t = time(NULL);
+  strftime(nowStr, sizeof(nowStr), "%b %d, %Y %I:%M:%S %p", localtime(&t));
   HOME_CURSOR();
-  printf("=== ROOM RESERVATION SYSTEM ===\033[K\nFloor: %d/%d | Room: %d/%d | Sort: %s\033[K\n\n", state->currentFloor + 1, state->floors, actIdx + 1, state->slots[state->currentFloor], sortLabels[state->sortMode]);
+  printf("=== %s === | Sort: %s\033[K\n", nowStr, sortLabels[state->sortMode]);
+
+  printf("+%.*s+\033[K\n", boxWidth - 2, "----------------------------------------------------------------------------------------");
+  printf("%s\033[K\n", topLine);
+  printf("%s\033[K\n", botLine);
+  printf("+%.*s+\033[K\n\n", boxWidth - 2, "----------------------------------------------------------------------------------------");
   if (state->floors > visCols)
     printf("%c%*s%c\033[K\n", startF > 0 ? '<' : ' ', visCols * 20 - 4, "", endF < state->floors ? '>' : ' ');
 
@@ -141,17 +149,32 @@ void display(ViewState *state) {
     printf("\033[J");
   } else if (state->action == DELETE_ROOM) {
     printf("Check Out\033[K\n\tConfirm Check Out for %s? [Y/N]\033[K\n\033[J", act.guestName);
+  } else if (state->action == RESET_SYSTEM) {
+    CLEAR_SCREEN();
+    printf("\033[K\n\tConfirm Reset System? [Y/N]\033[K\n\033[J");
+  } else if (state->action == EXIT) {
+    CLEAR_SCREEN();
+    printf("\033[K\n\tClose Program? [Y/N]\033[K\n\033[J");
   } else if (!act.occupied) {
     printf("Available\033[K\n\033[J");
   } else {
     char dur[24], rate[16], total[16], inTime[24], outTime[24];
-    int totalCost = (int)((act.staySeconds * act.rate) / 3600);
-    formatStayDuration(act.staySeconds, dur, sizeof(dur));
+    int overdueHrs = 0;
+    long billedSec = getBilledStaySeconds(&act, now, &overdueHrs);
+    int totalCost = getBilledTotal(&act, now);
+
+    formatStayDuration(billedSec, dur, sizeof(dur));
     formatCurrency(act.rate, rate, sizeof(rate));
     formatCurrency(totalCost, total, sizeof(total));
     formatTimestamp(act.checkInTime, inTime, sizeof(inTime));
     formatTimestamp(act.checkOutTime, outTime, sizeof(outTime));
-    printf("%s (%s)\033[K\n\tRate: %s @ %s = %s\033[K\n\tIn: %s\033[K\n\tOut: %s\033[K\n\033[J", act.guestName, act.contactNumber, dur, rate, total, inTime, outTime);
+
+    printf("%s (%s)\033[K\n", act.guestName, act.contactNumber);
+    if (overdueHrs > 0)
+      printf("\tRate: %s @ %s = %s (+%dh overdue)\033[K\n", dur, rate, total, overdueHrs);
+    else
+      printf("\tRate: %s @ %s = %s\033[K\n", dur, rate, total);
+    printf("\tIn: %s\033[K\n\tOut: %s\033[K\n\033[J", inTime, outTime);
   }
   fflush(stdout);
 }
