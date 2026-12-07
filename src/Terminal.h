@@ -13,18 +13,13 @@
 #endif
 
 #define KEY_ESC 27
+#define KEY_ENTER 13
 #define KEY_ARROW_UP 1001
 #define KEY_ARROW_DOWN 1002
 #define KEY_ARROW_LEFT 1003
 #define KEY_ARROW_RIGHT 1004
-#define KEY_F10 1010
-#define KEY_ENTER 13
-#define KEY_ENTER_LF 10
 
 #define HOME_CURSOR() printf("\033[H")
-#define MOVE_CURSOR(r, c) printf("\033[%d;%dH", (r), (c))
-#define CLEAR_TO_EOL() printf("\033[K")
-#define CLEAR_TO_END() printf("\033[J")
 #define HIDE_CURSOR() printf("\033[?25l")
 #define SHOW_CURSOR() printf("\033[?25h")
 #define CLEAR_SCREEN() printf("\033[2J\033[H")
@@ -39,19 +34,16 @@ static inline void SLEEP_MS(int ms) {
 
 static inline int rawByte(int wait) {
 #ifdef _WIN32
-  if (wait || _kbhit())
-    return _getch();
-  return -1;
+  return (wait || _kbhit()) ? _getch() : -1;
 #else
-  struct termios old, tmp;
+  struct termios old, raw;
   tcgetattr(0, &old);
-  tmp = old;
-  tmp.c_lflag &= ~(ICANON | ECHO);
-  tmp.c_cc[VMIN] = 0;
-  tmp.c_cc[VTIME] = 0;
-  if (wait)
-    tmp.c_cc[VTIME] = 1;
-  tcsetattr(0, TCSANOW, &tmp);
+  raw = old;
+  raw.c_lflag &= ~(ICANON | ECHO);
+  raw.c_cc[VMIN] = 0;
+  raw.c_cc[VTIME] = wait ? 1 : 0;
+  tcsetattr(0, TCSANOW, &raw);
+
   unsigned char ch = 0;
   int ok = read(0, &ch, 1);
   tcsetattr(0, TCSANOW, &old);
@@ -63,19 +55,42 @@ static inline int readKey(void) {
   int c = rawByte(0);
   if (c < 0)
     return 0;
+
+  // Windows arrow keys send 0 or 224 followed by a scan code
   if (c == 0 || c == 224) {
-    int k = rawByte(1);
-    return k == 72 ? KEY_ARROW_UP : k == 80 ? KEY_ARROW_DOWN : k == 75 ? KEY_ARROW_LEFT : k == 77 ? KEY_ARROW_RIGHT : k == 68 ? KEY_F10 : 0;
+    switch (rawByte(1)) {
+    case 72:
+      return KEY_ARROW_UP;
+    case 80:
+      return KEY_ARROW_DOWN;
+    case 75:
+      return KEY_ARROW_LEFT;
+    case 77:
+      return KEY_ARROW_RIGHT;
+    default:
+      return 0;
+    }
   }
+
+  // Linux/macOS arrow keys send ESC + '[' + letter
   if (c == KEY_ESC) {
-    int s0 = rawByte(1);
-    if (s0 != '[' && s0 != 'O')
+    int next = rawByte(1);
+    if (next != '[' && next != 'O')
       return KEY_ESC;
-    int s1 = rawByte(1);
-    if (s1 == '2' && rawByte(1) == '1' && rawByte(1) == '~')
-      return KEY_F10;
-    return s1 == 'A' ? KEY_ARROW_UP : s1 == 'B' ? KEY_ARROW_DOWN : s1 == 'D' ? KEY_ARROW_LEFT : s1 == 'C' ? KEY_ARROW_RIGHT : KEY_ESC;
+    switch (rawByte(1)) {
+    case 'A':
+      return KEY_ARROW_UP;
+    case 'B':
+      return KEY_ARROW_DOWN;
+    case 'C':
+      return KEY_ARROW_RIGHT;
+    case 'D':
+      return KEY_ARROW_LEFT;
+    default:
+      return KEY_ESC;
+    }
   }
+
   return c;
 }
 
@@ -97,44 +112,52 @@ static inline void getTerminalSize(int *rows, int *cols) {
 #endif
 }
 
+static int gMaximized = 0;
 #ifdef _WIN32
 static HWND gTermHwnd = NULL;
+static WINDOWPLACEMENT gPrevPos = {sizeof(WINDOWPLACEMENT)};
 #endif
-static int gWasMaximized = 0;
+
 static inline void maximizeTerm(const int *floorSlots, int floors) {
-  int maxRooms = 0;
-  for (int i = 0; i < floors; i++)
-    if (floorSlots[i] > maxRooms)
-      maxRooms = floorSlots[i];
-  int neededRows = maxRooms + 14;
-  int neededCols = floors * 20 + 6;
-  if (neededCols < 100)
-    neededCols = 100;
-  int rows = 0, cols = 0;
-  getTerminalSize(&rows, &cols);
-  if (rows >= neededRows && cols >= neededCols)
-    return;
-  gWasMaximized = 1;
+  (void)floorSlots;
+  (void)floors;
 #ifdef _WIN32
-  gTermHwnd = GetForegroundWindow();
-  if (gTermHwnd)
-    ShowWindow(gTermHwnd, SW_MAXIMIZE);
+  HWND hwnd = GetForegroundWindow();
+  if (!hwnd)
+    hwnd = GetConsoleWindow();
+  if (hwnd) {
+    if (!gMaximized) {
+      gTermHwnd = hwnd;
+      gPrevPos.length = sizeof(WINDOWPLACEMENT);
+      GetWindowPlacement(hwnd, &gPrevPos);
+    }
+    ShowWindow(hwnd, SW_MAXIMIZE);
+    gMaximized = 1;
+  }
 #else
-  printf("\033[9;1t");
+  int maxR = 0;
+  for (int i = 0; i < floors; i++)
+    if (floorSlots[i] > maxR)
+      maxR = floorSlots[i];
+  int cols = floors * 20 + 2;
+  int rows = maxR + 17;
+  printf("\033[8;%d;%dt", rows < 28 ? 28 : rows, cols < 70 ? 70 : cols);
   fflush(stdout);
+  gMaximized = 1;
 #endif
 }
 
 static inline void restoreTerm(void) {
-  if (!gWasMaximized)
+  if (!gMaximized)
     return;
 #ifdef _WIN32
   if (gTermHwnd)
-    ShowWindow(gTermHwnd, SW_RESTORE);
+    SetWindowPlacement(gTermHwnd, &gPrevPos);
 #else
   printf("\033[9;0t");
   fflush(stdout);
 #endif
+  gMaximized = 0;
 }
 
 #endif

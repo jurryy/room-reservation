@@ -7,8 +7,8 @@
 #include "Sort.h"
 #include "Terminal.h"
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
-
 
 static void resetForm(ViewState *state) {
   state->action = DEFAULT;
@@ -134,15 +134,22 @@ void handleView(int ch, ViewState *state) {
       checkOutRoom(act);
       updateDb(state->rooms, state->slots, state->floors, state->sales, state->saleCount);
       resetForm(state);
-    } else if (ch == 'n' || ch == 'N' || ch == KEY_ESC)
+    } else if (ch == 'n' || ch == 'N' || ch == KEY_ESC) {
+      state->action = DEFAULT;
       resetForm(state);
+    }
     return;
   }
 
   // Close confirm
   if (state->action == EXIT) {
-    if (ch == 'y' || ch == 'Y' || ch == KEY_ENTER)
+    if (ch == 'y' || ch == 'Y' || ch == KEY_ENTER) {
       state->_running = 0;
+      CLEAR_SCREEN();
+      SHOW_CURSOR();
+      fflush(stdout);
+    } else if (ch == 'n' || ch == 'N' || ch == KEY_ESC)
+      state->action = DEFAULT;
     return;
   }
 
