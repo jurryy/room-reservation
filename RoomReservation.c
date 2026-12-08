@@ -1,5 +1,6 @@
 #include "src/Database.h"
 #include "src/Room.h"
+#include "src/Sample.h"
 #include "src/Screen.h"
 #include "src/Terminal.h"
 #include "src/viewHandling.h"
@@ -17,7 +18,8 @@ int main() {
   SaleRecord *sales = NULL;
   int saleCount = 0;
   if (!initDb(&floors, &floorSlots, &rooms, &sales, &saleCount)) {
-    setup(&floors, &floorSlots, &rooms);
+    // setup(&floors, &floorSlots, &rooms);
+    seedSamples(&floors, &floorSlots, &rooms, &sales, &saleCount);
     updateDb(rooms, floorSlots, floors, sales, saleCount);
   }
   maximizeTerm(floorSlots, floors);
@@ -35,8 +37,6 @@ int main() {
     if (ch != 0) {
       int prevFloor = state.currentFloor;
       handleView(ch, &state);
-      if (state.currentFloor != prevFloor)
-        CLEAR_SCREEN();
       render = 1;
     }
 
@@ -55,19 +55,16 @@ int main() {
     display(&state);
   }
 
-  SHOW_CURSOR();
-  CLEAR_SCREEN();
-
-  for (int i = 0; i < floors; i++)
-    free(rooms[i]);
-  free(rooms);
-  free(floorSlots);
+  for (int i = 0; i < state.floors; i++)
+    free(state.rooms[i]);
+  free(state.rooms);
+  free(state.slots);
+  free(state.sales);
 
   // Ibalik ang terminal size kay masuko si batman :(
   CLEAR_SCREEN();
   SHOW_CURSOR();
   fflush(stdout);
-  printf("\033[8;%d;%dt", prevTermSize[0], prevTermSize[1]);
   restoreTerm();
   return 0;
 }

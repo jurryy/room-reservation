@@ -34,7 +34,15 @@ static inline void SLEEP_MS(int ms) {
 
 static inline int rawByte(int wait) {
 #ifdef _WIN32
-  return (wait || _kbhit()) ? _getch() : -1;
+  if (wait) {
+    for (int i = 0; i < 10; i++) {
+      if (_kbhit())
+        return _getch();
+      Sleep(2);
+    }
+    return -1;
+  }
+  return _kbhit() ? _getch() : -1;
 #else
   struct termios old, raw;
   tcgetattr(0, &old);
@@ -56,7 +64,8 @@ static inline int readKey(void) {
   if (c < 0)
     return 0;
 
-  // Windows arrow keys send 0 or 224 followed by a scan code
+#ifdef _WIN32
+  // Windows arrow keys send 0 or 224 followed immediately by scan code
   if (c == 0 || c == 224) {
     switch (rawByte(1)) {
     case 72:
@@ -71,7 +80,8 @@ static inline int readKey(void) {
       return 0;
     }
   }
-
+  return c;
+#else
   // Linux/macOS arrow keys send ESC + '[' + letter
   if (c == KEY_ESC) {
     int next = rawByte(1);
@@ -90,8 +100,8 @@ static inline int readKey(void) {
       return KEY_ESC;
     }
   }
-
   return c;
+#endif
 }
 
 static inline void getTerminalSize(int *rows, int *cols) {

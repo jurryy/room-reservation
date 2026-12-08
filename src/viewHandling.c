@@ -8,6 +8,7 @@
 #include "Terminal.h"
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void resetForm(ViewState *state) {
@@ -24,10 +25,20 @@ static void resetForm(ViewState *state) {
 void handleView(int ch, ViewState *state) {
   if (!state || ch == 0)
     return;
+
+  int rows = 24, cols = 80;
+  getTerminalSize(&rows, &cols);
+  int perRow = cols / 19;
+  if (perRow < 1)
+    perRow = 1;
+  if (perRow > 20)
+    perRow = 20;
+
   int order[20];
   sortFloor(state->rooms[state->currentFloor], state->slots[state->currentFloor], state->sortMode, time(NULL), order);
   int actIdx = order[state->currentSlot];
   Room *act = &state->rooms[state->currentFloor][actIdx];
+
   if (ch == KEY_ESC && state->action != DEFAULT) {
     resetForm(state);
     return;
@@ -68,7 +79,7 @@ void handleView(int ch, ViewState *state) {
         state->inputRate /= 10;
       else if (ch == KEY_ENTER || ch == '\n')
         state->formStep = 3;
-    } else if (state->formStep == 3) { // (or 2 in UPDATE_ROOM)
+    } else if (state->formStep == 3) {
       if (ch == 8 || ch == 127)
         popChar(state->inputStay);
       else if (ch == KEY_ENTER || ch == '\n') {
@@ -78,6 +89,7 @@ void handleView(int ch, ViewState *state) {
         else {
           time_t now = time(NULL);
           *act = createSessionRoom(1, actIdx + 1, state->currentFloor + 1, state->inputRate, sec, now, now + sec, state->inputGuest, state->inputContact);
+          updateDb(state->rooms, state->slots, state->floors, state->sales, state->saleCount);
           resetForm(state);
         }
       } else
@@ -118,10 +130,11 @@ void handleView(int ch, ViewState *state) {
           strcpy(state->statusMsg, "Invalid duration! Use e.g. 3h 55m, 1d 2h, or 45m.");
         else {
           updateRoom(act, state->inputContact, state->inputRate, sec);
+          updateDb(state->rooms, state->slots, state->floors, state->sales, state->saleCount);
           resetForm(state);
         }
       } else
-        appendChar(state->inputStay, sizeof(state->inputStay), ch);
+        appendStayChar(state->inputStay, sizeof(state->inputStay), ch);
     }
     return;
   }
@@ -134,10 +147,8 @@ void handleView(int ch, ViewState *state) {
       checkOutRoom(act);
       updateDb(state->rooms, state->slots, state->floors, state->sales, state->saleCount);
       resetForm(state);
-    } else if (ch == 'n' || ch == 'N' || ch == KEY_ESC) {
-      state->action = DEFAULT;
+    } else if (ch == 'n' || ch == 'N' || ch == KEY_ESC)
       resetForm(state);
-    }
     return;
   }
 
@@ -175,7 +186,7 @@ void handleView(int ch, ViewState *state) {
         maximizeTerm(state->slots, state->floors);
         HIDE_CURSOR();
 
-        state->currentFloor = 0; // Note: 0-indexed (line 68 uses order[state->currentFloor])
+        state->currentFloor = 0;
         state->currentSlot = 0;
         state->action = DEFAULT;
         CLEAR_SCREEN();
@@ -187,8 +198,8 @@ void handleView(int ch, ViewState *state) {
     return;
   }
 
-  if (ch >= '1' && ch <= '9') {
-    int t = ch - '1';
+  if ((ch >= '1' && ch <= '9') || ch == '0') {
+    int t = (ch == '0') ? 9 : (ch - '1');
     if (t < state->floors && t != state->currentFloor) {
       state->currentFloor = t;
       state->currentSlot = 0;
@@ -197,12 +208,10 @@ void handleView(int ch, ViewState *state) {
   }
 
   switch (ch) {
-    // Reset System Key sshhhhh
   case 'p':
   case 'P':
-    if (state->action != DEFAULT)
-      break;
-    state->action = RESET_SYSTEM;
+    if (state->action == DEFAULT)
+      state->action = RESET_SYSTEM;
     break;
   case 'c':
   case 'C':
@@ -239,27 +248,43 @@ void handleView(int ch, ViewState *state) {
   case 'Q':
     state->action = EXIT;
     break;
-  case KEY_ARROW_RIGHT:
-    if (state->currentFloor < state->floors - 1) {
-      state->currentFloor++;
-      if (state->currentSlot >= state->slots[state->currentFloor])
-        state->currentSlot = state->slots[state->currentFloor] - 1;
+  case KEY_ARROW_LEFT:
+    if (state->currentSlot > 0)
+      state->currentSlot--;
+    else if (state->currentFloor > 0) {
+      state->currentFloor--;
+      state->currentSlot = state->slots[state->currentFloor] - 1;
     }
     break;
-  case KEY_ARROW_LEFT:
-    if (state->currentFloor > 0) {
-      state->currentFloor--;
-      if (state->currentSlot >= state->slots[state->currentFloor])
-        state->currentSlot = state->slots[state->currentFloor] - 1;
+  case KEY_ARROW_RIGHT:
+    if (state->currentSlot < state->slots[state->currentFloor] - 1)
+      state->currentSlot++;
+    else if (state->currentFloor < state->floors - 1) {
+      state->currentFloor++;
+      state->currentSlot = 0;
     }
     break;
   case KEY_ARROW_UP:
-    if (state->currentSlot > 0)
-      state->currentSlot--;
+    if (state->currentSlot >= perRow)
+      state->currentSlot -= perRow;
+    else if (state->currentFloor > 0) {
+      int col = state->currentSlot % perRow;
+      state->currentFloor--;
+      int prevTotal = state->slots[state->currentFloor];
+      int lastRowStart = ((prevTotal - 1) / perRow) * perRow;
+      int target = lastRowStart + col;
+      state->currentSlot = target < prevTotal ? target : prevTotal - 1;
+    }
     break;
   case KEY_ARROW_DOWN:
-    if (state->currentSlot < state->slots[state->currentFloor] - 1)
-      state->currentSlot++;
+    if (state->currentSlot + perRow < state->slots[state->currentFloor])
+      state->currentSlot += perRow;
+    else if (state->currentFloor < state->floors - 1) {
+      int col = state->currentSlot % perRow;
+      state->currentFloor++;
+      int nextTotal = state->slots[state->currentFloor];
+      state->currentSlot = col < nextTotal ? col : nextTotal - 1;
+    }
     break;
   }
 }
