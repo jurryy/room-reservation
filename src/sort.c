@@ -1,7 +1,8 @@
 #include "Sort.h"
 
+
 /*
-Explaination niggers
+Explaination nicers
 
 floorRooms[] (NEVER moves):
   [0] Room 1: Empty
