@@ -2,7 +2,7 @@
 
 
 /*
-Explaination nicers
+Explaination nicer
 
 floorRooms[] (NEVER moves):
   [0] Room 1: Empty
