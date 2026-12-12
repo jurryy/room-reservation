@@ -3,7 +3,7 @@
 
 #include "viewHandling.h"
 
-void setup(int *floors, int **floorSlots, Room ***rooms);
+// renders the entire terminal UI frame for the current ViewState (login, admin tabs, or staff room grid)
 void display(ViewState *state);
 
 #endif

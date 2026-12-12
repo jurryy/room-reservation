@@ -44,23 +44,57 @@ void checkOutRoom(Room *rm) {
 // -------------------------
 
 // Helpers or utils
-long getBilledStaySeconds(const Room *rm, time_t now, int *overdueHours) {
-  int extra = 0;
-  long totalSec = rm->stayTime > 0 ? rm->stayTime : 0;
-
-  long overSec = (long)difftime(now, rm->checkOutTime);
-  if (overSec > 0) {
-    extra = (int)((overSec + 3599) / 3600);
-    totalSec += (long)extra * 3600;
-  }
-
-  if (overdueHours)
-    *overdueHours = extra;
-  return totalSec;
+// Booked stay + overdue (for live room preview & check-in/update logs)
+long getBilledStaySeconds(const Room *r, time_t now, int *overHrs) {
+  if (overHrs)
+    *overHrs = 0;
+  if (!r || !r->occupied)
+    return 0;
+  long reservedSec = (long)difftime(r->checkOutTime, r->checkInTime);
+  if (reservedSec < 3600L)
+    reservedSec = 3600L;
+  if (now <= r->checkOutTime)
+    return reservedSec;
+  long overSec = (long)difftime(now, r->checkOutTime);
+  int oh = (int)((overSec + 3599L) / 3600L);
+  if (overHrs)
+    *overHrs = oh;
+  return reservedSec + (long)oh * 3600L;
 }
 
-int getBilledTotal(const Room *rm, time_t now) {
-  long billedSec = getBilledStaySeconds(rm, now, NULL);
-  return (int)((billedSec * rm->rate) / 3600);
+int getBilledTotal(const Room *r, time_t now) {
+  if (!r || !r->occupied || r->rate <= 0)
+    return 0;
+  int overHrs = 0;
+  long billedSec = getBilledStaySeconds(r, now, &overHrs);
+  long billedHrs = (billedSec + 3599L) / 3600L;
+  if (billedHrs < 1)
+    billedHrs = 1;
+  return (int)(billedHrs * r->rate);
+}
+
+// Actual elapsed stay on early checkout, or booked + overdue if late
+long getCheckoutStaySeconds(const Room *r, time_t now, int *overHrs) {
+  if (overHrs)
+    *overHrs = 0;
+  if (!r || !r->occupied)
+    return 0;
+  if (now > r->checkOutTime)
+    return getBilledStaySeconds(r, now, overHrs);
+  long elapsedSec = (long)difftime(now, r->checkInTime);
+  if (elapsedSec < 3600L)
+    elapsedSec = 3600L;
+  return elapsedSec;
+}
+
+int getCheckoutTotal(const Room *r, time_t now) {
+  if (!r || !r->occupied || r->rate <= 0)
+    return 0;
+  int overHrs = 0;
+  long sec = getCheckoutStaySeconds(r, now, &overHrs);
+  long hrs = (sec + 3599L) / 3600L;
+  if (hrs < 1)
+    hrs = 1;
+  return (int)(hrs * r->rate);
 }
 // -------------------------------------------

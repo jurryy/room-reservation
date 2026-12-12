@@ -13,6 +13,7 @@
 #include <unistd.h>
 #endif
 
+// normalized key codes so Windows and Linux act the same :)
 #define KEY_ESC 27
 #define KEY_ENTER 13
 #define KEY_ARROW_UP 1001
@@ -20,19 +21,21 @@
 #define KEY_ARROW_LEFT 1003
 #define KEY_ARROW_RIGHT 1004
 
+// ANSI escape shortcuts for cursor & screen control
 #define HOME_CURSOR() printf("\033[H")
 #define HIDE_CURSOR() printf("\033[?25l")
 #define SHOW_CURSOR() printf("\033[?25h")
 #define CLEAR_SCREEN() printf("\033[2J\033[H")
 
-static int gMaximized = 0;
+static int gMax = 0;
 #ifdef _WIN32
-static HWND gTermHwnd = NULL;
+static HWND gHwnd = NULL;
 static WINDOWPLACEMENT gPrevPos = {sizeof(WINDOWPLACEMENT)};
 #else
 static struct termios gOrigTerm;
 static int gRawMode = 0;
 
+// restores original POSIX terminal echo/line settings on exit
 static inline void resetRawMode(void) {
   if (gRawMode) {
     tcsetattr(0, TCSANOW, &gOrigTerm);
@@ -40,6 +43,7 @@ static inline void resetRawMode(void) {
   }
 }
 
+// switches POSIX terminal into non-blocking raw mode (no need to press Enter on every key)
 static inline void ensureRawMode(void) {
   if (gRawMode)
     return;
@@ -54,6 +58,7 @@ static inline void ensureRawMode(void) {
 }
 #endif
 
+// pauses execution for ms milliseconds
 static inline void SLEEP_MS(int ms) {
 #ifdef _WIN32
   Sleep(ms);
@@ -62,6 +67,7 @@ static inline void SLEEP_MS(int ms) {
 #endif
 }
 
+// reads a single raw byte from stdin (wait = 1 polls briefly for multi-byte arrow escape codes)
 static inline int rawByte(int wait) {
 #ifdef _WIN32
   for (int i = 0; i <= (wait ? 10 : 0); i++) {
@@ -84,7 +90,7 @@ static inline int rawByte(int wait) {
 #endif
 }
 
-// Translate single keys and multi byte arrow sequences into unified key codes. Cross platform yo!
+// reads one keypress and converts arrow sequences into KEY_ARROW_* constants (returns 0 if no key pressed)
 static inline int readKey(void) {
   int c = rawByte(0);
   if (c < 0)
@@ -128,6 +134,7 @@ static inline int readKey(void) {
 #endif
 }
 
+// gets current terminal viewport size into *rows and *cols (defaults to 24x80)
 static inline void getTerminalSize(int *rows, int *cols) {
   *rows = 24;
   *cols = 80;
@@ -146,49 +153,52 @@ static inline void getTerminalSize(int *rows, int *cols) {
 #endif
 }
 
-static inline void maximizeTerm(const int *floorSlots, int floors) {
-  (void)floorSlots;
-  (void)floors;
+// maximizes the terminal window on startup para nindot tan-awon :)
+static inline void maximizeTerm(void) {
 #ifdef _WIN32
-  HWND hwnd = GetForegroundWindow();
-  if (!hwnd)
-    hwnd = GetConsoleWindow();
-  if (hwnd) {
-    if (!gMaximized) {
-      gTermHwnd = hwnd;
-      gPrevPos.length = sizeof(WINDOWPLACEMENT);
-      GetWindowPlacement(hwnd, &gPrevPos);
+  HWND _hwnd = GetConsoleWindow();
+  if (_hwnd)
+    ShowWindow(_hwnd, SW_MAXIMIZE);
+  HWND _fg = GetForegroundWindow();
+  if (_fg) {
+    RECT _rc;
+    GetWindowRect(_fg, &_rc);
+    int _scrW = GetSystemMetrics(SM_CXSCREEN);
+    int _scrH = GetSystemMetrics(SM_CYSCREEN);
+    if ((_rc.right - _rc.left) < (_scrW - 40) || (_rc.bottom - _rc.top) < (_scrH - 80)) {
+      ShowWindow(_fg, SW_MAXIMIZE);
+      Sleep(30);
+      GetWindowRect(_fg, &_rc);
+      if ((_rc.right - _rc.left) < (_scrW - 40)) {
+        keybd_event(VK_MENU, 0x38, 0, 0);
+        keybd_event(VK_RETURN, 0x1C, 0, 0);
+        keybd_event(VK_RETURN, 0x1C, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_MENU, 0x38, KEYEVENTF_KEYUP, 0);
+        Sleep(50);
+      }
     }
-    ShowWindow(hwnd, SW_MAXIMIZE);
-    gMaximized = 1;
   }
 #else
-  int maxR = 0;
-  for (int i = 0; i < floors; i++)
-    if (floorSlots[i] > maxR)
-      maxR = floorSlots[i];
-  int cols = floors * 20 + 2;
-  int rows = maxR + 17;
-  printf("\033[8;%d;%dt", rows < 28 ? 28 : rows, cols < 70 ? 70 : cols);
+  printf("\033[9;1t");
   fflush(stdout);
-  gMaximized = 1;
 #endif
 }
 
+// restores terminal state and window placement before closing
 static inline void restoreTerm(void) {
 #ifndef _WIN32
   resetRawMode();
 #endif
-  if (!gMaximized)
+  if (!gMax)
     return;
 #ifdef _WIN32
-  if (gTermHwnd)
-    SetWindowPlacement(gTermHwnd, &gPrevPos);
+  if (gHwnd)
+    SetWindowPlacement(gHwnd, &gPrevPos);
 #else
   printf("\033[9;0t");
   fflush(stdout);
 #endif
-  gMaximized = 0;
+  gMax = 0;
 }
 
 #endif
