@@ -1,6 +1,4 @@
 #include "src/Auth.h"
-#include "src/Database.h"
-#include "src/Room.h"
 #include "src/Sales.h"
 #include "src/Screen.h"
 #include "src/Terminal.h"
