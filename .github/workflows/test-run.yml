@@ -23,5 +23,10 @@ jobs:
       - name: Compile RoomReservation
         run: gcc -Wall -Wextra -o room_reservation RoomReservation.c src/*.c
 
+      - name: Open live terminal session
+        uses: mxschmitt/action-tmate@v3
+        with:
+          detached: false
+
       - name: Run full interactive TUI test
         run: python3 tests/test.py
