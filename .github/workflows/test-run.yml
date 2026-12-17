@@ -1,0 +1,27 @@
+name: Build & Interactive Test (C)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  test-c:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install GCC & Python
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc python3 python3-pip
+
+      - name: Install pexpect
+        run: pip3 install pexpect
+
+      - name: Compile RoomReservation
+        run: gcc -Wall -Wextra -o room_reservation RoomReservation.c src/*.c
+
+      - name: Run full interactive TUI test
+        run: python3 tests/test.py
